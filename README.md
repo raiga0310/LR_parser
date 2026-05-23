@@ -1,50 +1,76 @@
-# LR Parser implemented in Rust
-LR構文解析(LR(0))法のRust実装
+# LR(0) Parser GUI — Rust implementation
+
+LR(0) 構文解析器と AST ベースの Rust コードジェネレーターを備えた GUI アプリケーション。
 
 ## 概要
-このプロジェクトは、LR(0)構文解析器をRustで実装し、GUI付きのパーサー・ジェネレーターアプリケーションを提供します。
+
+このプロジェクトは **デュアルクレート構成** を採用しています。
+
+| クレート | 名前 | 役割 |
+|---|---|---|
+| ライブラリ | `lr0_parser_rs` | 純粋な構文解析ロジック（GUI・I/O なし） |
+| バイナリ | `lr0-parser-gui` | egui GUI（ライブラリのラッパー） |
 
 ## 機能
-- **LR(0)構文解析**: 文法規則に基づくパース処理
-- **AST生成**: 抽象構文木の自動生成
-- **GUIインターフェース**: 直感的な操作が可能
-- **コードジェネレーター**: ASTから実行可能なRustコードを生成
-- **終端記号の型設定**: 各終端記号に対する型の選択機能
+
+- **LR(0) 構文解析**: 文法規則に基づくパース処理、Shift/Reduce および Reduce/Reduce コンフリクトをハードエラーとして検出
+- **ステップアニメーション**: パース過程をステップごとに再生・早送り可能
+- **パーステーブル表示**: Action/Goto テーブルを 2D グリッドで表示
+- **AST 生成**: 抽象構文木の自動生成・ツリー描画
+- **コードジェネレーター**: AST から実行可能な Rust コードを生成・実行
+- **終端記号ロール設定**: 各終端記号に演算子・数値などのロールを割り当て
 
 ## 使い方
 
-### 基本的な実行
-GUIアプリケーションを起動:
-```sh
-cargo run --bin lr0-parser-gui
-```
+### ビルド・実行
 
-コマンドライン版の実行:
 ```sh
+# ビルド
+cargo build
+
+# GUI アプリケーションを起動
 cargo run
+
+# テストをすべて実行
+cargo test
+
+# 特定のテストを実行
+cargo test <test_name>
+
+# モジュール単位でテストを実行
+cargo test grammar::tests
+cargo test runtime::tests
 ```
 
-### GUIの使用方法
+### GUI の使い方
 
-#### 1. Parserページ
-- **Production**: 生成規則を入力（デフォルト: 数式文法）
-- **Target String**: パースしたい文字列を入力
-- **Parse**: パース処理を実行してASTを生成
+#### Parser ページ
 
-#### 2. Generatorページ
-- **Terminal Symbols**: 終端記号の一覧と型選択
-- **Generate Code**: ASTから実行可能なRustコードを生成
-- **Generate Result**: 生成されたコードの表示
+1. **Production** フィールドに文法規則を入力（デフォルト: 算術文法）
+2. **Target String** にパース対象の文字列を入力
+3. **Parse** ボタンを押してパース実行
+4. ステップアニメーションで Parse Trace を確認、パーステーブルと AST を参照
 
-## 生成規則の書き方
+#### Generator ページ
 
-### 文法の記述
-- `->`で左辺と右辺を区切る
-- 右辺の空白文字は自動的に除去される
-- 非終端記号: 大文字（A, B, E など）
-- 終端記号: 小文字・数字・記号（+, *, 0, 1 など）
+1. Parser ページで文法と入力文字列を設定した後、Generator タブに切り替える
+2. **Terminal Symbols** セクションで各終端記号にロールを割り当てる
+3. **Generate Code** ボタンで AST → Rust コードを生成
+4. **Run** ボタンで生成コードを `rustc` でコンパイル・実行
 
-### デフォルト文法の例
+## 文法記述フォーマット
+
+```
+LHS -> RHS
+```
+
+- `LHS`: 大文字 ASCII 1 文字（非終端記号）
+- `RHS`: 大文字（非終端記号）と他の文字（終端記号）の列、空白は自動除去
+- `$` は EOF 終端記号として予約済み（入力末尾に自動付加）
+- LR コンフリクトが発生した場合はコンパイルエラーとなる
+
+### デフォルト文法
+
 ```
 E -> E*B
 E -> E+B
@@ -53,102 +79,95 @@ B -> 0
 B -> 1
 ```
 
-この文法は以下を表現:
-- `E`: 式（Expression）
-- `B`: 基本項（Basic term）
-- `*`: 乗算演算子
-- `+`: 加算演算子
-- `0`, `1`: 数値リテラル
+### コンフリクト検証用サンプル
 
-## 終端記号の型
+リポジトリルートにサンプルファイルを同梱:
 
-Generatorページで各終端記号に以下の型を設定可能:
-- **Add**: 加算演算子として扱う
-- **Mul**: 乗算演算子として扱う
-- **L_paren**: 左括弧として扱う
-- **R_paren**: 右括弧として扱う
-- **Num**: 数値リテラルとして扱う
+| ファイル | 内容 |
+|---|---|
+| `reducer` | 算術文法（LR(0) 適合、テストで使用） |
+| `paren_reducer` | 非 LR(0) 文法（`EE->E` による S/R コンフリクトを意図的に含む） |
 
-## コード生成例
+## 終端記号ロール一覧
 
-### 入力
-- **Production**: `E -> E+B\nE -> B\nB -> 0\nB -> 1`
-- **Target String**: `1+0`
-- **終端記号の型**: `+`→Add, `1`→Num, `0`→Num
+Generator ページで各終端記号に設定可能なロール:
 
-### 生成されるコード
-```rust
-// Generated Rust code from AST
-fn main() {
-    let result_1 = (1 + 0); // Evaluated expression
-    println!("Result: {}", result_1);
-}
+| ロール | 対象文字（デフォルト） |
+|---|---|
+| `Add` | `+` |
+| `Sub` | `-` |
+| `Mul` | `*` |
+| `Div` | `/` |
+| `Mod` | `%` |
+| `LParen` | `(` `<` `[` `{` |
+| `RParen` | `)` `>` `]` `}` |
+| `Num` | `0`〜`9` |
+| `Token` | その他 |
+
+## アーキテクチャ
+
+### ライブラリパイプライン
+
+```
+grammar::parse_grammar_text(text)  →  Grammar
+lr::compile(&grammar)              →  CompiledParser
+runtime::run(&machine, &symbols)   →  ParserResult { ast: AstNode }
+runtime::build_trace(...)          →  Vec<ParseStep>   (アニメーション用ステップ列)
 ```
 
-## プロジェクト構成
+### モジュール構成
 
 ```
 src/
-├── main.rs          # エントリーポイント
-├── lib.rs           # LR(0)パーサーのコア実装
-├── app.rs           # GUIアプリケーションのメイン構造体
+├── lib.rs                 # ライブラリルート（pub re-export）
+├── grammar.rs             # テキスト → Grammar（生成規則・終端/非終端記号）
+├── lr.rs                  # Grammar → CompiledParser（LR(0) 項集合・Action/Goto テーブル）
+├── runtime.rs             # CompiledParser + 入力 → ParserResult、build_trace
+├── ast.rs                 # AstNode: Terminal(char) | NonTerminal(char, Vec<AstNode>)
+├── validation.rs          # 入力バリデーション
+├── main.rs                # ウィンドウセットアップ（初期サイズ 1200×800、最小 800×600）
+├── app.rs                 # ParserApp 状態構造体 + eframe App 実装
+│                          #   Page enum (Parser | Generator)
+│                          #   ParseArtifacts, TraceCursorView, SmHighlightView
+│                          #   build_parse_table(), build_animation_trace()
+├── generator_engine.rs    # GeneratorEngine: AST → Rust ソース生成
+│                          #   run_generated_code(): temp ファイルに書き出して rustc 実行
 └── pages/
-    ├── mod.rs       # ページモジュールの宣言
-    ├── parser.rs    # Parserページの実装
-    └── generator.rs # Generatorページの実装
+    ├── mod.rs             # ページモジュール宣言
+    ├── parser.rs          # Parser タブ UI（入力パネル・アニメーション・AST・パーステーブル）
+    ├── generator.rs       # Generator タブ UI（ロールセレクター・コードプレビューカード）
+    └── tree.rs            # 共有ツリーレンダラー（LayoutNode, layout_ast, draw_tree）
+                           #   pub(super): pages モジュール内のみ参照可能
 ```
+
+### 設計方針
+
+- **LR コンフリクトはエラー**: `lr::compile` はコンフリクト発生時に `Err(ParserError::ConflictReducer)` を返す。UI では `UiError::Compile` として表示。
+- **Functional core / imperative shell**: ライブラリモジュール（`grammar`, `lr`, `runtime`）は純粋関数。副作用（ファイル I/O・プロセス起動）は `generator_engine::run_generated_code` に限定。
+- **アルゴリズムスタブ**: `ParserKind::Slr / Lalr / Lr1` は拡張ポイントとして存在。選択すると "not yet implemented" を表示。
+- **共有ツリーレンダラー**: `pages/tree.rs` は `parser.rs` と `generator.rs` の両方から利用。
 
 ## 依存関係
 
-### 必須依存
-- `eframe`: GUIフレームワーク（egui）
+```toml
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = "0.32.3"
+egui  = "0.32.3"
+```
 
-### 開発要件
-- Rust 1.70以上
-- Cargo
+- Rust edition 2024
+- `rustc` が PATH に存在する場合、Generator の Run 機能が利用可能
 
 ## インストールと実行
 
-### 1. リポジトリのクローン
 ```sh
+# リポジトリをクローン
 git clone https://github.com/raiga0310/LR_parser.git
 cd LR_parser
-```
 
-### 2. 依存関係のインストール
-```sh
+# ビルド
 cargo build
-```
 
-### 3. 実行
-```sh
-# GUI版
-cargo run --bin lr0-parser-gui
-
-# CLI版
+# GUI を起動
 cargo run
 ```
-
-## テスト
-```sh
-cargo test
-```
-
-## プロジェクト構造
-```
-src/
-├── main.rs                # エントリーポイント
-├── lib.rs                 # ライブラリルート
-├── app.rs                 # メインアプリケーション構造体
-├── generator_engine.rs    # コード生成エンジン
-└── pages/                 # UIページモジュール
-    ├── mod.rs            # ページモジュール管理
-    ├── parser.rs         # パーサーページUI
-    └── generator.rs      # ジェネレーターページUI
-```
-
-### アーキテクチャの責務分離
-- **app.rs**: GUI状態管理とページ切り替え
-- **generator_engine.rs**: AST解析、コード生成、実行処理
-- **pages/parser.rs**: パーサーページのUI処理
-- **pages/generator.rs**: ジェネレーターページのUI処理
