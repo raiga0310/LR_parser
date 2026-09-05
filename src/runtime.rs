@@ -240,12 +240,12 @@ pub fn build_trace(
 mod tests {
     use super::*;
     use crate::grammar::{Symbol, Terminal, parse_grammar_text};
-    use crate::lr::compile;
+    use crate::lr::compile_lr0;
 
     #[test]
     fn dump_trace_for_debug() {
         let grammar = parse_grammar_text("E -> E*B\nE -> E+B\nE -> B\nB -> 0\nB -> 1").unwrap();
-        let machine = compile(&grammar).unwrap();
+        let machine = compile_lr0(&grammar).unwrap();
         let input = [
             Symbol::Terminal(Terminal('1')),
             Symbol::Terminal(Terminal('+')),
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn run_returns_an_ast() {
         let grammar = parse_grammar_text("E -> E+B\nE -> B\nB -> 0\nB -> 1").unwrap();
-        let machine = compile(&grammar).unwrap();
+        let machine = compile_lr0(&grammar).unwrap();
         let input = [
             Symbol::Terminal(Terminal('1')),
             Symbol::Terminal(Terminal('+')),

@@ -3,21 +3,23 @@ pub mod grammar;
 pub mod lr;
 pub mod runtime;
 
+mod follow;
+
 pub use ast::AstNode;
-pub use lr::{LrItem, StateInfo};
+pub use lr::{Conflict, LrItem, StateInfo};
 pub use runtime::{ParseStep, StepAction, build_trace};
 
 #[cfg(test)]
 mod tests {
     use crate::ast::AstNode;
     use crate::grammar::{parse_grammar_text, parse_input_text};
-    use crate::lr::compile;
+    use crate::lr::compile_lr0;
     use crate::runtime::run;
 
     #[test]
     fn grammar_compile_runtime_pipeline_parses_expression() {
         let grammar = parse_grammar_text(include_str!("../reducer")).unwrap();
-        let machine = compile(&grammar).unwrap();
+        let machine = compile_lr0(&grammar).unwrap();
         let input = parse_input_text("1+1*1").unwrap();
 
         let result = run(&machine, &input).unwrap();
@@ -50,7 +52,7 @@ mod tests {
         // S -> SP | P,  P -> <> | <S>
         // 8 states, all conflict-free — confirmed LR(0)
         let grammar = parse_grammar_text("S -> SP\nS -> P\nP -> <>\nP -> <S>").unwrap();
-        let machine = compile(&grammar).unwrap();
+        let machine = compile_lr0(&grammar).unwrap();
         let input = parse_input_text("<<>><>").unwrap();
 
         let result = run(&machine, &input).unwrap();
@@ -66,6 +68,6 @@ mod tests {
         // E -> EE creates a Shift/Reduce conflict: after reducing EE->E,
         // the parser cannot decide between reducing again or shifting '<'.
         let grammar = parse_grammar_text(include_str!("../paren_reducer")).unwrap();
-        assert!(matches!(compile(&grammar), Err(crate::lr::ParserError::ConflictReducer)));
+        assert!(matches!(compile_lr0(&grammar), Err(crate::lr::ParserError::Conflict(_))));
     }
 }
