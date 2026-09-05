@@ -1,6 +1,6 @@
 use lr0_parser_rs::AstNode;
 use lr0_parser_rs::grammar::{parse_grammar_text, parse_input_text};
-use lr0_parser_rs::lr::compile;
+use lr0_parser_rs::lr::compile_lr0;
 use lr0_parser_rs::runtime::run;
 use std::collections::HashMap;
 use std::fs;
@@ -40,7 +40,7 @@ impl GeneratorEngine {
         let grammar = parse_grammar_text(reducer_string)
             .map_err(|err| format!("Failed to parse grammar: {err:?}"))?;
         let machine =
-            compile(&grammar).map_err(|err| format!("Failed to compile parser: {err:?}"))?;
+            compile_lr0(&grammar).map_err(|err| format!("Failed to compile parser: {err:?}"))?;
         let input = parse_input_text(input_string)
             .map_err(|err| format!("Failed to parse input: {err:?}"))?;
         let result =

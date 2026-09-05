@@ -1,9 +1,10 @@
 use eframe::egui;
 use lr0_parser_rs::grammar::{Grammar, GrammarError, Symbol, parse_grammar_text, parse_input_text};
-use lr0_parser_rs::lr::{CompiledParser, ParserError, compile};
+use lr0_parser_rs::lr::{Action, CompiledParser, ParserError, compile_lr0, compile_slr};
 use lr0_parser_rs::runtime::{RuntimeError, run};
 use lr0_parser_rs::{StateInfo, StepAction};
 use std::fmt;
+use super::item_sets::show_item_sets;
 use super::tree::{draw_tree, layout_ast, tree_pixel_height, H_GAP, NODE_R};
 
 use crate::app::{
@@ -18,6 +19,15 @@ enum UiError {
     Compile(ParserError),
     Runtime(RuntimeError),
     NotImplemented(String),
+}
+
+/// パース表のセルに入る action の表示。実行トレース用の `render_action_label` とは別物。
+fn table_action_label(action: Action) -> String {
+    match action {
+        Action::Shift(state) => format!("shift({state})"),
+        Action::Reduce(production) => format!("reduce({production})"),
+        Action::Accept => "accept".to_string(),
+    }
 }
 
 impl fmt::Display for UiError {
@@ -38,11 +48,22 @@ impl fmt::Display for UiError {
             UiError::Grammar(GrammarError::InvalidSymbol(c)) => {
                 write!(f, "Invalid symbol '{c}'. Non-terminals must be uppercase ASCII.")
             }
-            UiError::Compile(ParserError::ConflictReducer) => {
-                write!(f, "LR conflict: grammar is not LR(0). Check for ambiguous productions.")
+            UiError::Compile(ParserError::Conflict(conflict)) => {
+                write!(
+                    f,
+                    "LR conflict ({}): 状態 {} で先読み '{}' に対し {} と {} が競合しています。",
+                    conflict.kind(),
+                    conflict.state,
+                    conflict.terminal.0,
+                    table_action_label(conflict.existing),
+                    table_action_label(conflict.incoming),
+                )
             }
             UiError::Compile(ParserError::MissingProduction) => {
                 write!(f, "Internal error: production not found during compile.")
+            }
+            UiError::Compile(ParserError::NoAvailableStartSymbol) => {
+                write!(f, "All 26 uppercase letters are used as non-terminals; cannot create an augmented start symbol.")
             }
             UiError::Runtime(RuntimeError::InvalidAction) => {
                 write!(f, "Parse error: unexpected token in input. Check that the input matches the grammar.")
@@ -104,14 +125,20 @@ struct RunRequest {
     input_symbols: Vec<Symbol>,
 }
 
+/// 解析法ごとの表構築関数。`ParserKind` から選ぶ。
+type CompileFn = fn(&Grammar) -> Result<CompiledParser, ParserError>;
+
 /// grammar text の parse → compile を依存的な逐次チェーンとして実行する。
 /// parse が失敗すれば compile は行わない。
-fn validated_compile(grammar_text: &str) -> Validation<ParsePreparationError, CompiledGrammar> {
+fn validated_compile(
+    grammar_text: &str,
+    compile_fn: CompileFn,
+) -> Validation<ParsePreparationError, CompiledGrammar> {
     let grammar = match parse_grammar_text(grammar_text) {
         Ok(g)  => g,
         Err(e) => return Validation::invalid(ParsePreparationError::Grammar(e)),
     };
-    match compile(&grammar) {
+    match compile_fn(&grammar) {
         Ok(machine) => Validation::valid(CompiledGrammar { grammar, machine }),
         Err(e)      => Validation::invalid(ParsePreparationError::Compile(e)),
     }
@@ -151,6 +178,8 @@ impl ParserApp {
                         }
                         ui.add_space(12.0);
                         self.show_state_machine_panel(ui, &view);
+                        ui.add_space(12.0);
+                        self.show_item_sets_panel(ui, &view);
                     });
                 });
             });
@@ -676,21 +705,41 @@ impl ParserApp {
             });
     }
 
+    fn show_item_sets_panel(&self, ui: &mut egui::Ui, view: &TraceCursorView) {
+        ui.add_space(10.0);
+        ui.label(egui::RichText::new("Item Sets:").size(16.0));
+        ui.add_space(8.0);
+
+        let state_infos: &[StateInfo] = match &self.parser.status {
+            ParserStatus::Ready(artifacts) => &artifacts.state_infos,
+            ParserStatus::Empty => &[],
+        };
+        let active_state = view.sm_highlight().source_state;
+
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            show_item_sets(ui, state_infos, active_state);
+        });
+    }
+
     fn handle_parse(&mut self) {
-        match self.parser.selected_kind {
-            ParserKind::Lr0 => self.handle_parse_lr0(),
+        let compile_fn: CompileFn = match self.parser.selected_kind {
+            ParserKind::Lr0 => compile_lr0,
+            ParserKind::Slr => compile_slr,
             other => {
                 self.parser.result =
                     UiError::NotImplemented(other.label().to_string()).to_string();
                 self.parser.parse_trace.clear();
                 self.parser.status = ParserStatus::Empty;
+                return;
             }
-        }
+        };
+        self.handle_parse_with(compile_fn);
     }
 
-    fn handle_parse_lr0(&mut self) {
+    fn handle_parse_with(&mut self, compile_fn: CompileFn) {
         // ── フェーズ1: 独立な2チェーンを Applicative 的に合成 ──────────────────
-        let compiled = validated_compile(&self.workspace.reducer_string);
+        let compiled = validated_compile(&self.workspace.reducer_string, compile_fn);
         let input    = validate_input(&self.workspace.input_string);
 
         let request = match compiled.map2(input, |cg, symbols| RunRequest {
@@ -715,25 +764,8 @@ impl ParserApp {
         self.workspace.terminals = terminals_from_grammar(&request.grammar);
         self.apply_default_terminal_types();
 
-        // ── フェーズ3: run（RunRequest への依存的な逐次処理） ──────────────────
-        match run(&request.machine, &request.input_symbols).map_err(UiError::Runtime) {
-            Ok(_) => {
-                self.parser.result.clear();
-            }
-            Err(e) => {
-                self.parser.result = e.to_string();
-                self.parser.parse_trace.clear();
-                // parse table は表示するが SM は空で返す
-                self.parser.status = ParserStatus::Ready(ParseArtifacts {
-                    symbols,
-                    table,
-                    state_infos: vec![],
-                    accept_states: vec![],
-                });
-                return;
-            }
-        }
-
+        // 状態機械と項集合は compile が成功した時点で確定しており、run の成否とは独立。
+        // 入力エラーのときこそ項集合を見たい場面なので、run より前に組み立てる。
         let state_infos = request.machine.state_infos().to_vec();
         let accept_states: Vec<usize> = table.iter().enumerate()
             .filter(|(_, row)| row.iter().any(|a| matches!(a, ParseTableAction::Accept)))
@@ -745,6 +777,14 @@ impl ParserApp {
             state_infos,
             accept_states,
         });
+
+        // ── フェーズ3: run（RunRequest への依存的な逐次処理） ──────────────────
+        if let Err(e) = run(&request.machine, &request.input_symbols).map_err(UiError::Runtime) {
+            self.parser.result = e.to_string();
+            self.parser.parse_trace.clear();
+            return;
+        }
+        self.parser.result.clear();
 
         self.parser.parse_trace = build_animation_trace(&request.machine, &request.input_symbols).unwrap_or_default();
         self.parser.trace_cursor      = 0;
@@ -1072,18 +1112,33 @@ mod tests {
     const VALID_GRAMMAR: &str = "E -> E+B\nE -> B\nB -> 0\nB -> 1";
     // E -> EE が Shift/Reduce 競合を引き起こし compile が失敗する文法
     const CONFLICT_GRAMMAR: &str = "E -> <>\nE -> <E>\nE -> EE";
+    // LR(0) では 'b' で Shift/Reduce が競合するが SLR では通る文法
+    const SLR_ONLY_GRAMMAR: &str = "S -> aA\nS -> a\nA -> b";
+
+    /// 解析法の選択が compile 関数として注入され、同じ文法でも結果が変わる。
+    #[test]
+    fn parser_kind_selects_the_compile_function() {
+        assert!(matches!(
+            validated_compile(SLR_ONLY_GRAMMAR, compile_slr),
+            Validation::Valid(_)
+        ));
+        assert!(matches!(
+            validated_compile(SLR_ONLY_GRAMMAR, compile_lr0),
+            Validation::Invalid(ref errs) if matches!(errs[0], ParsePreparationError::Compile(_))
+        ));
+    }
 
     // ── validated_compile ────────────────────────────────────────────
 
     #[test]
     fn validated_compile_valid_grammar_returns_valid() {
-        assert!(matches!(validated_compile(VALID_GRAMMAR), Validation::Valid(_)));
+        assert!(matches!(validated_compile(VALID_GRAMMAR, compile_lr0), Validation::Valid(_)));
     }
 
     #[test]
     fn validated_compile_empty_grammar_returns_grammar_error() {
         assert!(matches!(
-            validated_compile(""),
+            validated_compile("", compile_lr0),
             Validation::Invalid(ref errs) if matches!(errs[0], ParsePreparationError::Grammar(_))
         ));
     }
@@ -1091,9 +1146,26 @@ mod tests {
     #[test]
     fn validated_compile_conflict_grammar_returns_compile_error() {
         assert!(matches!(
-            validated_compile(CONFLICT_GRAMMAR),
+            validated_compile(CONFLICT_GRAMMAR, compile_lr0),
             Validation::Invalid(ref errs) if matches!(errs[0], ParsePreparationError::Compile(_))
         ));
+    }
+
+    /// compile が成功していれば、run が失敗しても状態機械と項集合は表示できる。
+    /// この性質は GUI を目視する以外に観測手段がないので、ここで固定しておく。
+    #[test]
+    fn run_failure_still_exposes_state_infos() {
+        let mut app = ParserApp::default();
+        app.workspace.reducer_string = VALID_GRAMMAR.to_string();
+        app.workspace.input_string = "1++1".to_string();
+
+        app.handle_parse_with(compile_lr0);
+
+        let ParserStatus::Ready(artifacts) = &app.parser.status else {
+            panic!("compile は成功しているので Ready のはず");
+        };
+        assert!(!artifacts.state_infos.is_empty());
+        assert!(!app.parser.result.is_empty(), "run のエラーが表示されるはず");
     }
 
     // ── validate_input ───────────────────────────────────────────────
@@ -1115,7 +1187,7 @@ mod tests {
 
     #[test]
     fn good_grammar_and_bad_input_yields_single_input_error() {
-        let result = validated_compile(VALID_GRAMMAR)
+        let result = validated_compile(VALID_GRAMMAR, compile_lr0)
             .map2(validate_input("X"), |_, _| unreachable!());
         assert!(matches!(
             result,
@@ -1127,7 +1199,7 @@ mod tests {
     #[test]
     fn compile_fail_and_bad_input_accumulates_both_errors() {
         // 設計価値の中心: compile 失敗と input 失敗が同時に蓄積される
-        let result = validated_compile(CONFLICT_GRAMMAR)
+        let result = validated_compile(CONFLICT_GRAMMAR, compile_lr0)
             .map2(validate_input("X"), |_, _| unreachable!());
         assert!(matches!(
             result,

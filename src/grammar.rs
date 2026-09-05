@@ -1,5 +1,8 @@
 use std::collections::BTreeSet;
 
+/// 入力末尾を表す予約終端記号。`parse_input_text` が自動で付加する。
+pub const EOF: Terminal = Terminal('$');
+
 pub fn read_file(path: &str) -> Result<String, std::io::Error> {
     std::fs::read_to_string(path)
 }
@@ -138,7 +141,7 @@ pub fn parse_input_text(input: &str) -> Result<Vec<Symbol>, GrammarError> {
         symbols.push(Symbol::Terminal(Terminal(value)));
     }
 
-    symbols.push(Symbol::Terminal(Terminal('$')));
+    symbols.push(Symbol::Terminal(EOF));
     Ok(symbols)
 }
 
