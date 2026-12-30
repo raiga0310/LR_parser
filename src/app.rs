@@ -193,7 +193,9 @@ impl Default for ParserApp {
 }
 
 impl App for ParserApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         if self.parser.anim_playing {
             if let Some(last) = self.parser.anim_last_advance {
                 if last.elapsed() >= Duration::from_millis(700) {
@@ -213,9 +215,9 @@ impl App for ParserApp {
             self.ui.fonts_initialized = true;
         }
 
-        egui::TopBottomPanel::top("app_header")
+        egui::Panel::top("app_header")
             .resizable(false)
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.add_space(10.0);
                 ui.heading("LR(0) Parser GUI");
                 ui.add_space(10.0);
@@ -223,7 +225,7 @@ impl App for ParserApp {
                 ui.add_space(10.0);
             });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             match self.ui.current_page {
                 Page::Parser => self.show_parser_page(ui),
                 Page::Generator => self.show_generator_page(ui),
@@ -234,31 +236,33 @@ impl App for ParserApp {
 
 impl ParserApp {
     fn setup_fonts(&self, ctx: &egui::Context) {
-        let mut style = (*ctx.style()).clone();
-        style.text_styles = [
-            (
-                egui::TextStyle::Heading,
-                egui::FontId::new(24.0, egui::FontFamily::Proportional),
-            ),
-            (
-                egui::TextStyle::Body,
-                egui::FontId::new(16.0, egui::FontFamily::Proportional),
-            ),
-            (
-                egui::TextStyle::Button,
-                egui::FontId::new(16.0, egui::FontFamily::Proportional),
-            ),
-            (
-                egui::TextStyle::Small,
-                egui::FontId::new(12.0, egui::FontFamily::Proportional),
-            ),
-            (
-                egui::TextStyle::Monospace,
-                egui::FontId::new(14.0, egui::FontFamily::Monospace),
-            ),
-        ]
-        .into();
-        ctx.set_style(style);
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            let mut style = (*ctx.style_of(theme)).clone();
+            style.text_styles = [
+                (
+                    egui::TextStyle::Heading,
+                    egui::FontId::new(24.0, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Body,
+                    egui::FontId::new(16.0, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Button,
+                    egui::FontId::new(16.0, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Small,
+                    egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Monospace,
+                    egui::FontId::new(14.0, egui::FontFamily::Monospace),
+                ),
+            ]
+            .into();
+            ctx.set_style_of(theme, style);
+        }
     }
 
     fn show_tabs(&mut self, ui: &mut egui::Ui) {
